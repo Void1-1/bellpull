@@ -11,7 +11,7 @@ name: bellpull[bot]
 # Who's mentioned when a maintainer is needed: logins, or org/team
 maintainers: []
 
-# If anything can be automaticaly closed: a pull request that trips a `close` rule, or an issue that doesn't follow a form when blank forms are off
+# If anything can be automatically closed: a pull request that trips a `close` rule, or an issue that doesn't follow a form when blank forms are off
 close: false
 
 # Bots whose pull requests aren't checked
