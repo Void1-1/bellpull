@@ -16,8 +16,10 @@ from .check import check
 from .comments import bullets
 from .context import Context
 from .config import Config, ConfigError
-from .events import handle
+from .events import EVENTS, handle
 from .github import ACTIONS_BOT, DryRun, GitHub
+
+SETUP = "https://github.com/Void1-1/bellpull#set-it-up"
 
 
 def read_settings(gh: GitHub, path: str, local: Path | None = None) -> tuple[Context, list[str]]:
@@ -47,7 +49,11 @@ def run(env: dict[str, str]) -> int:
     except ConfigError as error:
         print(f"::error title=Bellpull settings::{path}: {' '.join(str(error).split())}")
         return 1
-    report += handle(ctx, env["GITHUB_EVENT_NAME"], event, datetime.now(timezone.utc))
+    name = env["GITHUB_EVENT_NAME"]
+    if name not in EVENTS:
+        print(f"::warning title=Bellpull setup::Bellpull does nothing on {name}. It needs the triggers and permissions "
+              f"of its own workflow, see {SETUP}")
+    report += handle(ctx, name, event, datetime.now(timezone.utc))
     if isinstance(gh, DryRun):
         report += [f"dry run, not sent: {method} {to} {json.dumps(body)}" for method, to, body in gh.skipped]
     text = bullets([" ".join(line.split()) for line in report])

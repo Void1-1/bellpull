@@ -33,6 +33,9 @@ from .review import Finding, fingerprint, only_reported, review_account, review_
 from .rules import CLOSE
 from .stale import sweep, update_stale
 
+# What handle() does something for. A workflow with none of these has likely only copied the step
+EVENTS = ("issues", "issue_comment", "pull_request_target", "schedule", "workflow_dispatch", "workflow_run")
+
 
 def pr_findings(ctx: Context, pr: dict[str, Any], files: list[dict[str, Any]]) -> list[Finding]:
     lines = pr.get("additions", 0) + pr.get("deletions", 0) or sum(f.get("changes", 0) for f in files)
