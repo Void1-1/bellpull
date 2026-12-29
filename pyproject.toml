@@ -1,0 +1,14 @@
+[tool.pyright]
+include = ["bellpull", "tests"]
+pythonVersion = "3.13"
+
+# Only mistakes, not style
+[tool.ruff]
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E9", "F", "RUF034"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

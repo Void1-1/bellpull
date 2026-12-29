@@ -1,0 +1,40 @@
+name: Bellpull
+description: Checks issues and pull requests from people without write access, and keeps things moving
+author: Void1-1
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  token:
+    description: Acts as the bot. The workflow's own token, or one of a GitHub App
+    default: ${{ github.token }}
+  bot:
+    description: The login that token acts as, which its comments are found by. Only needed if it can't be found out
+    default: ""
+  config:
+    description: Where the settings are, on the default branch
+    default: .github/bellpull.yml
+  dry-run:
+    description: With true, only log what would be done
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      with:
+        python-version: "3.14"
+
+    - run: python -m pip install --disable-pip-version-check --quiet -r requirements.txt
+      shell: bash
+      working-directory: ${{ github.action_path }}
+
+    - run: python -m bellpull run
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        BELLPULL_BOT: ${{ inputs.bot || (inputs.token == github.token && 'github-actions[bot]') || '' }}
+        BELLPULL_CONFIG: ${{ inputs.config }}
+        BELLPULL_DRY_RUN: ${{ inputs.dry-run }}

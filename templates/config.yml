@@ -1,0 +1,128 @@
+# Settings for https://github.com/Void1-1/bellpull. Copy to .github/bellpull.yml.
+#
+# Everything but `version` is optional, and what's written here is the default, so keep only what you change.
+# They're read from the default branch, so a pull request can't change them for itself.
+
+version: 1
+
+# What its comments are signed with while they're posted as github-actions[bot]. false for nothing
+name: bellpull[bot]
+
+# Who's mentioned when a maintainer is needed: logins, or org/team
+maintainers: []
+
+# If anything can be automaticaly closed: a pull request that trips a `close` rule, or an issue that doesn't follow a form when blank forms are off
+close: false
+
+# Bots whose pull requests aren't checked
+trusted_bots: ["dependabot[bot]"]
+
+# What a pull request's description needs, or false for no check
+template:
+  sections: []
+  # sections:
+  #   - What this changes                  # a heading of your template that needs something under it
+  #   - heading: If this adds a plugin     # one that only matters when certain files change,
+  #     paths: ["plugins/**"]
+  #     ticked: true                       # and needs at least one box ticked
+
+# If issues need the required fields of the form they came from
+issue_forms: true
+
+# If commits need a verified signature. auto asks GitHub if the branch's rulesets require it. If you use older branch protection rules, it can't check those
+signing: auto
+
+# Report accounts created less than this many days ago. 0 to turn off
+new_account_days: 7
+
+# Past flag_* a maintainer is told, past close_* it's a `close` rule. false for none
+size:
+  flag_lines: 1500
+  close_lines: 5000
+  flag_files: 40
+  close_files: 150
+  # Files that don't count. Defaults to common lockfiles of package managers
+  # ignore: ["**/package-lock.json", "src/generated/**"]
+
+# Test data and docs, which don't trigger close rules where code files would
+fixtures: ["**/fixtures/**", "**/testdata/**"]
+docs: ["**/*.md", "**/*.mdx", "**/*.rst", "docs/**"]
+
+# The built-in rules: close, flag, or off for each. Instead of only a level, a rule can have a `reason`,
+# which completes "`the/file` ..." in the comment, and those about paths can have a `match` that replaces theirs:
+#
+#   packaging: { match: ["pyproject.toml"], reason: "changes what we depend on" }
+rules:
+  workflow: close         # .github/workflows/ and .github/actions/
+  bellpull: close         # this file
+  codeowners: close
+  pth: close              # .pth files, which Python runs at startup
+  automation: flag        # Dependabot, Renovate, labeler, and release notes settings
+  submodule: flag
+  packaging: flag         # package.json, pyproject.toml, Cargo.toml, go.mod, ...
+  startup: flag           # setup.py, build.rs, .npmrc, ...
+  bidi: close             # invisible characters that make code display differently from how it runs
+  pipe-to-shell: close    # curl ... | sh
+  decode-exec: close      # running decoded data
+  credentials: flag       # reading ~/.ssh, .netrc, the Actions token, ...
+  blob: flag              # a long encoded string in code
+  build-script: flag      # commands in Xcode and .NET projects
+  install-script: flag    # npm's install scripts
+  telemetry: off          # naming Sentry, PostHog, Firebase, ...
+
+# Your own rules about which files change
+path_rules: []
+# path_rules:
+#   - key: release
+#     match: ["scripts/release/**"]
+#     reason: changes how releases are built
+
+# Your own rules about the lines that are added. `pattern` is a Python regular expression, best in single quotes.
+# `match` and `except` are the files it does and doesn't apply to
+line_rules: []
+# line_rules:
+#   - key: http-path
+#     pattern: '\brequests\.(get|post)\('
+#     ignore_case: false
+#     level: flag
+#     match: ["src/**/*.py"]
+#     except: ["src/http.py"]
+#     reason: makes a request without `src/http.py`
+
+# The issues a pull request closes
+linked_issues:
+  assign: true            # to the author of the pull request
+  comment: true           # when they're closed or someone else's already
+  labels_copied: false    # set true if another workflow copies labels from pull requests to the issues they close
+
+# When an open pull request is labeled stale. Nothing is ever closed for it
+stale:
+  quiet_days: 30          # without any activity
+  answer_days: 7          # without an answer to a review, or to a failed check
+
+# Minutes to wait before each restart of a run whose jobs timed out waiting for a runner. It also needs
+# workflow_run in the workflow, whose timeout-minutes has to fit the longest wait.
+# `runners` can be a list of what the runner's label starts with, like [macos, windows], to only restart those.
+# On a private repository, the time spent waiting is billed. false for no restarts
+restarts:
+  runners: any
+  pull_request: [0, 30, 60]
+  default_branch: [0, 15, 15, 30, 30, 60, 60, 120, 120, 120]
+
+# Who can use each `/bellpull` command on a pull request, in a comment or its description: author (who opened it, and
+# maintainers), maintainers (only anyone who can write to the repository), or off
+commands:
+  check: author           # run the checks again
+  hold: maintainers       # add on_hold, or take it off with unhold
+  clear: maintainers      # overrule the checks, and reopen what they closed. Can't be author
+  restart: maintainers    # restart the CI jobs that didn't pass. Can't be author
+
+# What the labels are called. They're created when they're first needed. on_hold is for a pull request that's
+# waiting on purpose, and keeps it from becoming stale. If you rename stale, change it in the workflow too
+labels:
+  needs_template: needs template
+  needs_signing: needs signing
+  security_review: security review
+  cleared: maintainer cleared
+  stale: stale
+  on_hold: on hold
