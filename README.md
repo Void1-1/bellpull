@@ -20,6 +20,8 @@ Its comments mention who they're for: the author about what to fix, and maintain
 
 ## Set it up
 
+The snippet from the Marketplace's "Use latest version" button is only a single step, and does nothing useful without the triggers and permissions of the workflow below.
+
 1. Copy [templates/workflow.yml](templates/workflow.yml) to `.github/workflows/bellpull.yml` on your default branch.
 2. To change anything, add a `.github/bellpull.yml`. [templates/config.yml](templates/config.yml) lists every setting with its default.
 

@@ -11,6 +11,7 @@ import yaml
 
 from bellpull.check import check
 from bellpull.config import Config, Restarts
+from bellpull.events import EVENTS
 
 from helpers import ROOT, TEMPLATE
 
@@ -45,6 +46,10 @@ def test_the_restarting_template_is_valid_too(repo):
     assert repo({".github/workflows/bellpull.yml": RESTARTING, ".github/workflows/tests.yml": TESTS})[0] == []
     longest = max(Restarts.pull_request + Restarts.default_branch)
     assert data["jobs"]["restart"]["timeout-minutes"] > longest
+
+
+def test_the_template_has_every_event_that_does_something():
+    assert set(yaml.safe_load(RESTARTING)[True]) == set(EVENTS)
 
 
 def test_the_jobs_of_the_template_have_the_permissions_they_need():

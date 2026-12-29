@@ -130,6 +130,16 @@ def test_a_mistake_in_the_settings_stops_the_run_before_anything_happens(monkeyp
                                        "'yes please' isn't true or false\n")
 
 
+@pytest.mark.parametrize("name", ["push", "pull_request"])
+def test_an_event_it_does_nothing_for_leaves_a_warning(monkeypatch, tmp_path, capsys, name):
+    api = Api(monkeypatch, answer(), PR)
+    assert cli.run(environment(tmp_path, pr_event(), GITHUB_EVENT_NAME=name)) == 0
+    warning, *report = capsys.readouterr().out.splitlines()
+    assert warning.startswith(f"::warning title=Bellpull setup::Bellpull does nothing on {name}. ")
+    assert warning.endswith("https://github.com/Void1-1/bellpull#set-it-up")
+    assert report == [f"- nothing to do for {name}"] and api.changed == []
+
+
 def test_nothing_in_the_log_can_be_taken_for_a_command(monkeypatch, tmp_path, capsys):
     name = "::error::x\n::add-mask::y"
     event = {"workflow_run": {"name": name, "html_url": "https://x/1", "conclusion": "success", "id": 1, "run_attempt": 1}}
