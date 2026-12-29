@@ -2,7 +2,7 @@ name: Bellpull
 description: Checks issues and pull requests from people without write access, and keeps things moving
 author: Void1-1
 branding:
-  icon: shield
+  icon: bell
   color: blue
 
 inputs:
