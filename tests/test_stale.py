@@ -11,7 +11,7 @@ from bellpull.comments import LINKED_MARKER, MARKER
 from bellpull.config import Config
 from bellpull.stale import ACTIVITY, pushed_at, sweep, update_stale
 
-from helpers import CFG, FILLED, ORDINARY, REPO, FakeGitHub, context, removed, settings
+from helpers import BOT, CFG, FILLED, ORDINARY, REPO, FakeGitHub, context, removed, settings
 
 
 NOW = datetime(2026, 12, 28, 12, tzinfo=timezone.utc)
@@ -45,14 +45,18 @@ def unlabeled(days: float, name: str, login: str) -> dict:
     return event("UnlabeledEvent", days, login, label={"name": name})
 
 
+def commit(pushed: float, author: str = "someone", parents: int = 1) -> dict:
+    return {"commit": {"committedDate": ago(pushed + 30), "author": {"name": author}, "parents": {"totalCount": parents},
+                       "checkSuites": {"nodes": [{"createdAt": ago(pushed)}]}}}
+
+
 def stale_pr(*timeline: dict, pushed: float = 60, labels: tuple[str, ...] = (), author: str = "someone",
              **extra) -> dict:
     """A PR as the activity query returns it, opened and last pushed to `pushed` days ago"""
-    commit = {"committedDate": ago(pushed + 30), "checkSuites": {"nodes": [{"createdAt": ago(pushed)}]}}
     return {"state": "OPEN", "isDraft": False, "createdAt": ago(pushed), "lastEditedAt": None, "editor": None,
             "body": FILLED, "baseRefName": "main", "mergeable": "MERGEABLE", "authorAssociation": "NONE",
             "author": who(author), "labels": {"nodes": [{"name": name} for name in labels]},
-            "commits": {"nodes": [{"commit": commit}]}, "timelineItems": {"nodes": list(timeline)}, **extra}
+            "commits": {"nodes": [commit(pushed)]}, "timelineItems": {"nodes": list(timeline)}, **extra}
 
 
 class StaleGitHub(FakeGitHub):
@@ -113,6 +117,23 @@ def test_the_push_time_falls_back_to_the_commits_date():
     pr = stale_pr(pushed=20)
     pr["commits"]["nodes"][0]["commit"]["checkSuites"]["nodes"] = []
     assert pushed_at(pr) == NOW - timedelta(days=50)
+
+
+@pytest.mark.parametrize("newer, marked", [
+    ((commit(3, BOT, 2), commit(1, "my-app[bot]", 2)), True),
+    ((commit(3, "someone", 2),), False),
+    ((commit(3, "pre-commit-ci[bot]"),), False),
+    ((commit(3, BOT, 2), commit(1)), False),
+], ids=["only updates", "merged by hand", "a bot's own change", "pushed after an update"])
+def test_updates_arent_activity(newer, marked):
+    pr = stale_pr(pushed=60)
+    pr["commits"]["nodes"] += newer
+    assert is_marked(swept(pr)) is marked
+
+
+def test_a_pr_with_nothing_but_updates_goes_by_when_it_was_opened():
+    pr = stale_pr(pushed=60, commits={"nodes": [commit(1, BOT, 2)]})
+    assert pushed_at(pr) is None and is_marked(swept(pr))
 
 
 def test_the_stale_comment_mentions_the_author_and_says_why():

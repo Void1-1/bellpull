@@ -130,7 +130,7 @@ def test_a_mistake_in_the_settings_stops_the_run_before_anything_happens(monkeyp
                                        "'yes please' isn't true or false\n")
 
 
-@pytest.mark.parametrize("name", ["push", "pull_request"])
+@pytest.mark.parametrize("name", ["release", "pull_request"])
 def test_an_event_it_does_nothing_for_leaves_a_warning(monkeypatch, tmp_path, capsys, name):
     api = Api(monkeypatch, answer(), PR)
     assert cli.run(environment(tmp_path, pr_event(), GITHUB_EVENT_NAME=name)) == 0
@@ -138,6 +138,15 @@ def test_an_event_it_does_nothing_for_leaves_a_warning(monkeypatch, tmp_path, ca
     assert warning.startswith(f"::warning title=Bellpull setup::Bellpull does nothing on {name}. ")
     assert warning.endswith("https://github.com/Void1-1/bellpull#set-it-up")
     assert report == [f"- nothing to do for {name}"] and api.changed == []
+
+
+def test_a_job_it_doesnt_know_stops_the_run(monkeypatch, tmp_path, capsys):
+    api = Api(monkeypatch, answer(), PR)
+    assert cli.run(environment(tmp_path, pr_event(), BELLPULL_JOB="updates\n::x")) == 1
+    assert capsys.readouterr().out == ("::error title=Bellpull setup::job: 'updates ::x' isn't update, which is all it "
+                                       "can be, or empty\n")
+    assert cli.run(environment(tmp_path, pr_event(), BELLPULL_JOB="update")) == 0
+    assert "- nothing is updated on pull_request_target" in capsys.readouterr().out and api.changed == []
 
 
 def test_nothing_in_the_log_can_be_taken_for_a_command(monkeypatch, tmp_path, capsys):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import urllib.error
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,18 @@ TEMPLATE = (FIXTURES / "PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8")
 ISSUE_FORMS = read_forms({path.name: path.read_text(encoding="utf-8")
                           for path in (FIXTURES / "ISSUE_TEMPLATE").iterdir()})
 FORMS = ISSUE_FORMS.forms
+WORKFLOW = (ROOT / "templates" / "workflow.yml").read_text(encoding="utf-8")
+
+
+def with_part(name: str) -> str:
+    """The template's workflow with its commented-out part `name` uncommented"""
+    text, count = re.subn(rf"^  # {name}:\n(  #  .*\n)+", lambda part: re.sub("^  # ", "  ", part.group(), flags=re.MULTILINE),
+                          WORKFLOW, flags=re.MULTILINE)
+    assert count == 1
+    return text
+
+
+UPDATING, RESTARTING = with_part("update"), with_part("workflow_run")
 REPO = Repository(owner="owner", templates=(TEMPLATE,), template_path=".github/PULL_REQUEST_TEMPLATE.md",
                   issue_forms=ISSUE_FORMS)
 

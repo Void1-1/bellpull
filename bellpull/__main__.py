@@ -16,7 +16,7 @@ from .check import check
 from .comments import bullets
 from .context import Context
 from .config import Config, ConfigError
-from .events import EVENTS, handle
+from .events import EVENTS, JOBS, handle
 from .github import ACTIONS_BOT, DryRun, GitHub
 
 SETUP = "https://github.com/Void1-1/bellpull#set-it-up"
@@ -38,7 +38,10 @@ def read_settings(gh: GitHub, path: str, local: Path | None = None) -> tuple[Con
 def run(env: dict[str, str]) -> int:
     """Handles the event that started a GitHub Actions run"""
     path = env.get("BELLPULL_CONFIG") or config.DEFAULT_PATH
-    dry = env.get("BELLPULL_DRY_RUN", "").casefold() == "true"
+    dry, job = env.get("BELLPULL_DRY_RUN", "").casefold() == "true", env.get("BELLPULL_JOB", "")
+    if job not in JOBS:
+        print(f"::error title=Bellpull setup::job: {' '.join(job.split())!r} isn't update, which is all it can be, or empty")
+        return 1
     gh = (DryRun if dry else GitHub)(
         env["GITHUB_TOKEN"], env["GITHUB_REPOSITORY"], env.get("GITHUB_API_URL", "https://api.github.com"),
         env.get("GITHUB_GRAPHQL_URL", "https://api.github.com/graphql"),
@@ -53,7 +56,7 @@ def run(env: dict[str, str]) -> int:
     if name not in EVENTS:
         print(f"::warning title=Bellpull setup::Bellpull does nothing on {name}. It needs the triggers and permissions "
               f"of its own workflow, see {SETUP}")
-    report += handle(ctx, name, event, datetime.now(timezone.utc))
+    report += handle(ctx, name, event, datetime.now(timezone.utc), job)
     if isinstance(gh, DryRun):
         report += [f"dry run, not sent: {method} {to} {json.dumps(body)}" for method, to, body in gh.skipped]
     text = bullets([" ".join(line.split()) for line in report])

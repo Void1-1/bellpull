@@ -11,6 +11,9 @@
       does (CLOSE in rules.py)                          comment that mentions the
                                                         maintainers
     /bellpull in a PR's comments or description    -> what it asks for, see commands.py
+    A branch that PRs are for moves, or a day passes -> a comment on PRs that have conflicts, and
+                                                        updates of those that want them, see
+                                                        updates.py
 """
 
 from __future__ import annotations
@@ -20,21 +23,25 @@ import urllib.error
 import urllib.parse
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable, Sequence
 
 from .commands import help_text, in_comment, in_description, refusal
 from .comments import MARKER, command_comment, issue_comment, pr_comment, read_state
 from .context import Context, label_names, person
 from .forms import form_problems, match_form, template_problems
-from .github import DryRun
+from .github import DryRun, GraphQLError
 from .linked import clear_closed_issues, closing_issues, match_linked_issues
 from .restarts import handle_run, restart_failed
 from .review import Finding, fingerprint, only_reported, review_account, review_files, unsigned_commits
 from .rules import CLOSE
 from .stale import sweep, update_stale
+from .updates import WAITS, automate, call_out_conflicts, stop, update_branches
+from .workflows import UPDATE
 
 # What handle() does something for. A workflow with none of these has likely only copied the step
-EVENTS = ("issues", "issue_comment", "pull_request_target", "schedule", "workflow_dispatch", "workflow_run")
+EVENTS = ("issues", "issue_comment", "pull_request_target", "push", "schedule", "workflow_dispatch", "workflow_run")
+# What the action's `job` can be
+JOBS = ("", UPDATE)
 
 
 def pr_findings(ctx: Context, pr: dict[str, Any], files: list[dict[str, Any]]) -> list[Finding]:
@@ -183,6 +190,10 @@ def handle_commands(ctx: Context, pr: dict[str, Any], names: list[str], user: di
             answers.append(f"Added `{labels.on_hold}`, so this won't be marked `{labels.stale}` until `/bellpull unhold`."
                            if name == "hold" else f"Took off `{labels.on_hold}`." if ctx.has(have, "on_hold")
                            else f"This wasn't `{labels.on_hold}`.")
+        elif name == "automate-updates":
+            answers.append(automate(ctx, pr))
+        elif name == "stop-updates":
+            answers.append(stop(ctx, pr))
         elif name == "restart":
             answers.append("`/bellpull restart` only works in a comment." if described else restart_failed(ctx, pr))
         else:
@@ -267,12 +278,29 @@ def handle_pr_comment(ctx: Context, event: dict[str, Any], now: datetime) -> lis
     return report
 
 
-def handle(ctx: Context, name: str, event: dict[str, Any], now: datetime) -> list[str]:
-    """Does what the event `name` calls for, and says what that was"""
+def conflicts(ctx: Context, sleep: Callable[[float], None], waits: Sequence[int]) -> list[str]:
+    """Looks for conflicts, without failing the run. Older workflows have no permissions meant for this"""
+    try:
+        return call_out_conflicts(ctx, sleep, waits)
+    except (OSError, GraphQLError) as error:
+        denied = error.forbidden if isinstance(error, GraphQLError) else getattr(error, "code", None) in (403, 404)
+        needs = ". The job needs `pull-requests: write`" if denied else ""
+        print(f"::warning title=Bellpull::Couldn't look for conflicts: {' '.join(str(error).split())}{needs}")
+        return ["couldn't look for conflicts"]
+
+
+def handle(ctx: Context, name: str, event: dict[str, Any], now: datetime, job: str = "") -> list[str]:
+    """Does what the event `name` calls for in `job`, and says what that was"""
+    sleep = (lambda _: None) if isinstance(ctx.gh, DryRun) else time.sleep
+    if job == UPDATE:
+        return (update_branches(ctx, sleep) if name in ("push", "schedule", "workflow_dispatch")
+                else [f"nothing is updated on {name}"])
+    if name == "push":
+        return conflicts(ctx, sleep, WAITS)
     if name in ("schedule", "workflow_dispatch"):
-        return sweep(ctx, now)
+        return sweep(ctx, now) + conflicts(ctx, sleep, WAITS[:4])
     if name == "workflow_run":
-        return handle_run(ctx, event, sleep=(lambda _: None) if isinstance(ctx.gh, DryRun) else time.sleep)
+        return handle_run(ctx, event, sleep=sleep)
     if name == "pull_request_target":
         report = handle_pr(ctx, event)
         if ctx.has(label_names(event["pull_request"]["labels"]), "stale"):

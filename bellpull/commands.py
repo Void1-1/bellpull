@@ -4,6 +4,8 @@
     /bellpull clear    -> adds "maintainer cleared", and reopens the PR if the bot closed it
     /bellpull restart  -> restarts the CI jobs that didn't pass
     /bellpull hold     -> adds "on hold", so the PR doesn't become stale. unhold takes it off
+    /bellpull automate-updates -> adds "auto update", so the base branch is merged in as it moves, see updates.py.
+                                  stop-updates takes it off
     /bellpull help     -> lists the ones they can use
 
 What someone can use depends on who wrote it, and from where:
@@ -31,7 +33,11 @@ COMMANDS = {
     "restart": ("restart", "restarts the CI jobs that didn't pass"),
     "hold": ("hold", "keeps this from being marked `{stale}`"),
     "unhold": ("hold", "lets it be marked `{stale}` again"),
+    "automate-updates": ("updates", "keeps this up to date with its base branch, unless there are conflicts"),
+    "stop-updates": ("updates", "stops the automatic updates of this"),
 }
+# What an author can always do on their own PR if it isn't off
+_AUTHORS = {"stop-updates"}
 
 _COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 _FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})")
@@ -83,7 +89,7 @@ def in_description(ctx: Context, event: dict[str, Any]) -> list[str]:
 
 def _may(settings: Commands, name: str, writes: bool) -> bool:
     who = getattr(settings, COMMANDS[name][0])
-    return who != OFF and (writes or who == AUTHOR)
+    return who != OFF and (writes or who == AUTHOR or name in _AUTHORS)
 
 
 def refusal(ctx: Context, name: str, writes: bool) -> str | None:
