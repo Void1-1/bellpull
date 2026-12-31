@@ -10,12 +10,13 @@ import pytest
 
 from bellpull import events
 from bellpull.commands import only_commands, written
-from bellpull.comments import MARKER
+from bellpull.comments import MARKER, REFUSED, held_comment, refused_comment
 from bellpull.config import Config
 from bellpull.stale import ACTIVITY
+from bellpull.updates import SETUP
 
-from helpers import (BOT, CFG, FILLED, ORDINARY, FakeGitHub, added, comments_on, context, labeled_with, pr_event,
-                     removed, settings)
+from helpers import (BOT, CFG, FILLED, ORDINARY, RESTARTING, UPDATING, FakeGitHub, added, comments_on, context, labeled_with,
+                     pr_event, removed, settings)
 
 WORKFLOW = added(".github/workflows/x.yml", "on: push")
 REOPENED = ("PATCH", "pulls/7", {"state": "open"})
@@ -53,9 +54,18 @@ class CommandGitHub(FakeGitHub):
     """Has PR 7 and its CI runs. `writer` and `owner` can write to the repository"""
 
     def __init__(self, pr: dict | None = None, *, closed_by: str = BOT, runs: tuple[dict, ...] = (),
-                 fails: dict[str, int] | None = None, **kwargs: Any) -> None:
+                 fails: dict[str, int] | None = None, workflow: str | None = UPDATING, **kwargs: Any) -> None:
         super().__init__(writers=("writer", "owner"), files=kwargs.pop("files", (ORDINARY,)), **kwargs)
         self.pr, self.closed_by, self.runs, self.fails = pr or pr_event()["pull_request"], closed_by, runs, fails or {}
+        self.workflow = workflow
+
+    def graphql(self, query: str, **variables: Any) -> dict:
+        if query != SETUP:
+            return super().graphql(query, **variables)
+        entries = [{"name": "tests.yml", "object": {"text": "on: push"}}, {"name": "logo.png", "object": {"text": None}}]
+        if self.workflow:
+            entries.append({"name": "bot.yml", "object": {"text": self.workflow}})
+        return {"repository": {"action": None, "workflows": {"entries": entries}}}
 
     def request(self, method: str, path: str, body=None) -> Any:
         answer = super().request(method, path, body)
@@ -85,7 +95,9 @@ def describe(gh: FakeGitHub, event: dict, cfg: Config = CFG) -> list[str]:
     return events.handle(context(gh, cfg), "pull_request_target", event, NOW)
 
 
-ALL = ("check", "clear", "restart", "hold", "unhold")
+ALL = ("check", "clear", "restart", "hold", "unhold", "automate-updates", "stop-updates")
+# What an author can use without write access
+AUTHORS = ["check", "stop-updates"]
 
 
 def allowed(gh: FakeGitHub) -> bool:
@@ -96,7 +108,7 @@ def allowed(gh: FakeGitHub) -> bool:
 
 @pytest.mark.parametrize("name", ALL)
 def test_who_can_use_what(name):
-    for login, may in (("writer", True), ("someone", name == "check")):
+    for login, may in (("writer", True), ("someone", name in AUTHORS)):
         gh = CommandGitHub()
         say(gh, comment(f"/bellpull {name}", login))
         assert allowed(gh) is may, login
@@ -134,7 +146,83 @@ def test_help_lists_only_what_someone_can_use():
         say(gh, comment("/bellpull help", login))
         [texts[login]] = comments_on(gh)
     assert all(f"`/bellpull {name}`" in texts["writer"] for name in ALL)
-    assert [name for name in ALL if f"`/bellpull {name}`" in texts["someone"]] == ["check"]
+    assert [name for name in ALL if f"`/bellpull {name}`" in texts["someone"]] == AUTHORS
+
+
+def test_an_author_can_always_stop_updates_but_not_when_theyre_off():
+    for value, may in (("author", True), ("maintainers", True), ("off", False)):
+        gh = CommandGitHub(pr_event(labels=("Auto Update",))["pull_request"])
+        say(gh, comment("/bellpull stop-updates", "someone"), settings(f"commands: {{ updates: {value} }}"))
+        assert allowed(gh) is may and removed(gh) == (["issues/7/labels/Auto%20Update"] if may else [])
+    gh = CommandGitHub()
+    say(gh, comment("/bellpull stop-updates", "someone"))
+    assert removed(gh) == [] and "this wasn't being updated" in comments_on(gh)[0]
+
+
+def from_fork(edits: bool = True, **pr: Any) -> dict:
+    return pr_event(head={"sha": "abc1234def", "repo": {"full_name": "someone/r"}}, maintainer_can_modify=edits,
+                    **pr)["pull_request"]
+
+
+INSIDE = {"head": {"sha": "abc1234def", "repo": {"full_name": "O/r"}}, "maintainer_can_modify": False}
+DISPATCH = ("POST", "actions/workflows/bot.yml/dispatches", {"ref": "main"})
+
+
+@pytest.mark.parametrize("pr", [from_fork(), pr_event(**INSIDE)["pull_request"]], ids=["fork", "own branch"])
+def test_automating_updates_labels_a_pr_and_starts_the_first(pr):
+    gh = CommandGitHub(pr)
+    say(gh, comment("/bellpull automate-updates"))
+    assert labeled_with(gh) == ["auto update"] and DISPATCH in gh.sent
+    [body] = comments_on(gh)
+    assert body.startswith("@writer, added `auto update`. From now on the latest `main` is merged into this, unless")
+    assert "until `/bellpull stop-updates`.\n" in body
+
+
+def lacking(*what: str) -> str:
+    text = UPDATING
+    for line in what:
+        assert f"      {line}\n" in text
+        before, _, after = text.partition("  update:\n")
+        text = f"{before}  update:\n{after.replace(f'      {line}\n', '', 1)}"
+    return text
+
+
+@pytest.mark.parametrize("pr, workflow, says", [
+    (from_fork(), None, "has no job for updates yet, so nothing was turned on"),
+    (from_fork(), RESTARTING, "has no job for updates yet, so nothing was turned on"),
+    (from_fork(), lacking("contents: write"), "in `bot.yml` needs `contents: write`, so nothing"),
+    (from_fork(), lacking("contents: write", "pull-requests: write"), "`contents: write` and `pull-requests: write`"),
+    (from_fork(edits=False), UPDATING, "comes from a fork that doesn't allow edits by maintainers"),
+    (from_fork(state="closed"), UPDATING, "this is closed"),
+    (pr_event(head={"sha": "abc1234def", "repo": None})["pull_request"], UPDATING, "nothing was turned on"),
+], ids=["no workflow", "job commented out", "no contents", "neither", "no edits allowed", "closed", "fork deleted"])
+def test_automating_updates_says_whats_missing_and_changes_nothing(pr, workflow, says):
+    gh = CommandGitHub(pr, workflow=workflow)
+    say(gh, comment("/bellpull automate-updates"))
+    [body] = comments_on(gh)
+    assert says in body and len(gh.sent) == 1 and removed(gh) == []
+
+
+@pytest.mark.parametrize("pr, workflow, fails, says, starts", [
+    (from_fork(labels=("on hold",)), UPDATING, {}, "waits while this is `on hold`", False),
+    (from_fork(), lacking("actions: write"), {}, "A maintainer has to start CI after each update", True),
+    (from_fork(), UPDATING.replace("  workflow_dispatch:\n", ""), {}, "It starts with the next run", False),
+    (from_fork(), UPDATING, {DISPATCH[1]: 403}, "It starts with the next run", True),
+], ids=["on hold", "can't start CI", "can't be started", "may not be started"])
+def test_automating_updates_says_what_to_expect(pr, workflow, fails, says, starts):
+    gh = CommandGitHub(pr, workflow=workflow, fails=fails)
+    say(gh, comment("/bellpull automate-updates"))
+    assert says in comments_on(gh)[0] and labeled_with(gh) == ["auto update"] and (DISPATCH in gh.sent) is starts
+
+
+def test_automating_updates_again_tries_what_github_refused_before():
+    refused = {"id": 5, "user": {"login": "my-app[bot]", "type": "Bot"},
+               "body": refused_comment("someone", "main", {"why": REFUSED, "head": "abc1234def", "edits": True})}
+    held = {"id": 6, "user": {"login": BOT, "type": "Bot"}, "body": held_comment([])}
+    quoted = {"id": 8, "user": {"login": "someone", "type": "User"}, "body": refused["body"]}
+    gh = CommandGitHub(from_fork(labels=("auto update",)), comments=(refused, held, quoted))
+    say(gh, comment("/bellpull automate-updates"))
+    assert removed(gh) == ["issues/comments/5"] and labeled_with(gh) == [] and DISPATCH in gh.sent
 
 
 def test_an_unknown_command_cant_add_to_the_answer():

@@ -16,6 +16,10 @@ MARKER = "<!-- bellpull -->"
 # On the separate comment about the issues a PR closes, which maintainers' PRs can get too
 LINKED_MARKER = "<!-- linked-issues -->"
 STATE = re.compile(r"<!-- bellpull-state (\{.*?\}) -->")
+CONFLICTS_MARKER, HAS_CONFLICTS = "<!-- bellpull-conflicts", "<!-- bellpull-conflicts open -->"
+UPDATE_MARKER = "<!-- bellpull-update "
+_NOTICE = re.compile(re.escape(UPDATE_MARKER) + r"(\{.*?\}) -->")
+UPDATES_GUIDE = "https://github.com/Void1-1/bellpull/blob/main/docs/updates.md"
 
 UNSIGNED_SHOWN = 10
 SIGNING_GUIDE = ("https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification")
@@ -156,6 +160,49 @@ def stale_comment(cfg: Config, author: str, reasons: list[str], *, ours: bool, m
                      "won't get to it, that's fine too: say so, and someone else can pick it up.")
     parts.append("It won't be closed automatically.")
     return "\n\n".join(parts)
+
+
+def conflicts_comment(author: str, base: str, *, updates: bool) -> str:
+    """`updates` is if it's kept up to date otherwise"""
+    text = (f"@{author}, this has conflicts with `{base}`, so it can't be merged until they're resolved. If GitHub "
+            f"doesn't offer that below, merge the latest `{base}` into your branch and push the result.")
+    return "\n\n".join([HAS_CONFLICTS, text + (" Then the automatic updates go on." if updates else "")])
+
+
+def no_conflicts_comment(base: str) -> str:
+    return f"{CONFLICTS_MARKER} resolved -->\n\nThe conflicts with `{base}` are resolved."
+
+
+# Why GitHub didn't let the bot update a PR
+FORK, WORKFLOWS, REFUSED, HELD = "fork", "workflows", "refused", "held"
+
+
+def read_notice(comment: str | None) -> dict[str, Any]:
+    """The state of a comment about an update: `why`, and the PR's `head` and if it allowed `edits` at the time"""
+    match = _NOTICE.search(comment or "")
+    try:
+        found = json.loads(match.group(1)) if match else {}
+    except ValueError:
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def refused_comment(author: str | None, base: str, state: dict[str, Any]) -> str:
+    why = {FORK: "its fork doesn't allow edits by maintainers",
+           WORKFLOWS: f"`{base}` has workflow changes, which GitHub doesn't let a bot bring into a fork"
+           }.get(state["why"], "GitHub didn't allow it")
+    again = "after that, or once you allow those edits" if state["why"] == FORK else "after that, or after any push"
+    return "\n\n".join([f"{UPDATE_MARKER}{json.dumps(state)} -->", to(author, (
+        f"This couldn't be updated with the latest `{base}`, because {why}. You can do it with **Update branch** below. "
+        f"Bellpull only tries again {again}."))])
+
+
+def held_comment(mention: Sequence[str]) -> str:
+    return "\n\n".join([
+        f"{UPDATE_MARKER}{json.dumps({'why': HELD})} -->",
+        "Bellpull updated this, but GitHub holds the CI of an update, and Bellpull couldn't start all of it. A "
+        "maintainer can, with **Approve workflows to run** below, after a look at the changes. The next updates may need "
+        f"that too ([why]({UPDATES_GUIDE}#ci)).", *_cc(mention)])
 
 
 def gave_up_comment(run: dict[str, Any], jobs: list[str], times: int, mention: Sequence[str],

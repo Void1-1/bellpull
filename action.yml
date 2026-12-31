@@ -15,6 +15,9 @@ inputs:
   config:
     description: Where the settings are, on the default branch
     default: .github/bellpull.yml
+  job:
+    description: update for the job that keeps pull requests up to date, which needs to write to contents. Empty for the rest
+    default: ""
   dry-run:
     description: With true, only log what would be done
     default: "false"
@@ -37,4 +40,5 @@ runs:
         GITHUB_TOKEN: ${{ inputs.token }}
         BELLPULL_BOT: ${{ inputs.bot || (inputs.token == github.token && 'github-actions[bot]') || '' }}
         BELLPULL_CONFIG: ${{ inputs.config }}
+        BELLPULL_JOB: ${{ inputs.job }}
         BELLPULL_DRY_RUN: ${{ inputs.dry-run }}

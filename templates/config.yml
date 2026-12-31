@@ -95,6 +95,9 @@ linked_issues:
   comment: true           # when they're closed or someone else's already
   labels_copied: false    # set true if another workflow copies labels from pull requests to the issues they close
 
+# If authors are told when their pull request has conflicts. Skips drafts and bots
+conflicts: true
+
 # When an open pull request is labeled stale. Nothing is ever closed for it
 stale:
   quiet_days: 30          # without any activity
@@ -116,9 +119,11 @@ commands:
   hold: maintainers       # add on_hold, or take it off with unhold
   clear: maintainers      # overrule the checks, and reopen what they closed. Can't be author
   restart: maintainers    # restart the CI jobs that didn't pass. Can't be author
+  updates: maintainers    # automate-updates, or end that with stop-updates, which the author always can. Needs the update job
 
 # What the labels are called. They're created when they're first needed. on_hold is for a pull request that's
-# waiting on purpose, and keeps it from becoming stale. If you rename stale, change it in the workflow too
+# waiting on purpose, and keeps it from becoming stale or being updated. auto_update is for one that's kept up to date.
+# If you rename stale, change it in the workflow too
 labels:
   needs_template: needs template
   needs_signing: needs signing
@@ -126,3 +131,4 @@ labels:
   cleared: maintainer cleared
   stale: stale
   on_hold: on hold
+  auto_update: auto update

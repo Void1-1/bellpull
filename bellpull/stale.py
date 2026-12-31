@@ -33,7 +33,9 @@ query($owner: String!, $name: String!, $number: Int!) {
       author { ...who }
       editor { ...who }
       labels(first: 100) { nodes { name } }
-      commits(last: 1) { nodes { commit { committedDate checkSuites(first: 1) { nodes { createdAt } } } } }
+      commits(last: 50) { nodes { commit {
+        committedDate author { name } parents { totalCount } checkSuites(first: 1) { nodes { createdAt } }
+      } } }
       timelineItems(last: 100, itemTypes: [
         ISSUE_COMMENT, PULL_REQUEST_REVIEW, HEAD_REF_FORCE_PUSHED_EVENT, REVIEW_REQUESTED_EVENT, REOPENED_EVENT,
         READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT, RENAMED_TITLE_EVENT, LABELED_EVENT, UNLABELED_EVENT
@@ -68,18 +70,22 @@ class Activity:
     labeled: dict[str, datetime]
 
 
-def pushed_at(pr: dict[str, Any]) -> datetime:
-    """When the PR's last commit was pushed"""
-    commit = pr["commits"]["nodes"][0]["commit"]
-    suites = commit["checkSuites"]["nodes"]
-    return parse_time(suites[0]["createdAt"] if suites else commit["committedDate"])
+def pushed_at(pr: dict[str, Any]) -> datetime | None:
+    """When the PR's last commit was pushed, other than a bot's merges. Those update it without anyone working on it"""
+    for node in reversed(pr["commits"]["nodes"]):
+        commit = node["commit"]
+        if commit["parents"]["totalCount"] > 1 and ((commit["author"] or {}).get("name") or "").endswith("[bot]"):
+            continue
+        suites = commit["checkSuites"]["nodes"]
+        return parse_time(suites[0]["createdAt"] if suites else commit["committedDate"])
+    return None
 
 
 def activity(pr: dict[str, Any], labels: Labels) -> Activity:
     login = pr["author"]["login"]
     anyone = author = parse_time(pr["createdAt"])
-    if pr["commits"]["nodes"]:
-        anyone = author = max(author, pushed_at(pr))
+    if pushed := pushed_at(pr):
+        anyone = author = max(author, pushed)
     if pr["lastEditedAt"] and pr["editor"] and pr["editor"]["__typename"] != "Bot":
         edited = parse_time(pr["lastEditedAt"])
         anyone = max(anyone, edited)

@@ -12,7 +12,7 @@ from .github import ACTIONS_BOT, GitHub
 from .repository import Repository
 
 WRITE_ROLES = {"admin", "maintain", "write"}
-YELLOW, RED, GREEN, GRAY = "fbca04", "b60205", "0e8a16", "ededed"
+YELLOW, RED, GREEN, BLUE, GRAY = "fbca04", "b60205", "0e8a16", "1d76db", "ededed"
 # Field of config.Labels -> color and description, for creating the labels
 LABELS = {
     "needs_template": (YELLOW, "Missing part of the PR template or issue form"),
@@ -21,6 +21,7 @@ LABELS = {
     "cleared": (GREEN, "A maintainer looked: bellpull reports but won't close"),
     "stale": (GRAY, "Nothing has happened on this pull request for a while"),
     "on_hold": (GRAY, "Waiting on purpose, so it doesn't become stale"),
+    "auto_update": (BLUE, "Gets the changes of its base branch as they land, unless there are conflicts"),
 }
 
 

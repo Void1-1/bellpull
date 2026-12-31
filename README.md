@@ -13,6 +13,8 @@ A GitHub bot that checks issues and pull requests from people without write acce
 | A pull request closes an issue nobody has | assigns the issue to its author, or asks them to comment there if GitHub requires that first |
 | A pull request closes an issue that's closed, or someone else's | says so on the pull request |
 | A review or a failed check goes unanswered for a week, or nothing happens for a month | adds `stale` and mentions whoever's turn it is. It never closes anything for that |
+| A pull request gets conflicts | tells its author once, and notes when they're resolved |
+| A maintainer wants a pull request [kept up to date](#keep-pull-requests-up-to-date) | merges the latest changes into it as they land, unless there are conflicts |
 | CI jobs time out because GitHub had no runner | restarts them, with longer and longer waits |
 | Someone writes a [`/bellpull` command](#commands) | does it, if they're allowed to |
 
@@ -23,7 +25,8 @@ Its comments mention who they're for: the author about what to fix, and maintain
 The snippet from the Marketplace's "Use latest version" button is only a single step, and does nothing useful without the triggers and permissions of the workflow below.
 
 1. Copy [templates/workflow.yml](templates/workflow.yml) to `.github/workflows/bellpull.yml` on your default branch.
-2. To change anything, add a `.github/bellpull.yml`. [templates/config.yml](templates/config.yml) lists every setting with its default.
+2. If your repository is public, GitHub may block `pull_request_target`, which checks pull requests. To allow it, add a policy for this workflow under Settings > Actions > Policies. It blocks every event it doesn't list, so list all of those under `on` in the workflow, including `push`.
+3. To change anything, add a `.github/bellpull.yml`. [templates/config.yml](templates/config.yml) lists every setting with its default.
 
 To see what it would do first, set `dry-run: "true"` on the action in the workflow. It then only writes to the run's log.
 
@@ -85,9 +88,22 @@ Write one on its own line, in a comment or description of a pull request:
 | `/bellpull restart` | restarts CI jobs that didn't pass. Only in a comment | maintainers |
 | `/bellpull clear` | overrules checks, and reopens the pull request if it was closed by bellpull | maintainers |
 | `/bellpull hold`, `unhold` | keeps a pull request from becoming stale, or the opposite | maintainers |
+| `/bellpull automate-updates`, `stop-updates` | keeps a pull request up to date, or ends that. Its author can always end it | maintainers |
 | `/bellpull help` | lists what you can use | author, maintainers |
 
 Maintainers are those who can write to the repository, which it asks GitHub for each time. It goes by who wrote the comment or description, not who edited it since, and never answers a bot. Who can use each is [a setting](templates/config.yml).
+
+## Keep pull requests up to date
+
+When your main branch moves, Bellpull can merge the changes into the pull requests you choose. To turn it on:
+
+1. Uncomment the `update` job in the workflow. It's off at first because it can write to your code.
+2. If you added a policy in the setup, check that it lists `push`, `schedule`, and `workflow_dispatch`.
+3. Write `/bellpull automate-updates` on a pull request.
+
+It never rebases, and waits while a pull request is `on hold` or has conflicts. If GitHub doesn't allow an update, as on some forks, it asks the author to click **Update branch** instead.
+
+[More about updates](docs/updates.md): how CI starts after one, using a GitHub App, and what it can't do.
 
 ## Try your settings
 
