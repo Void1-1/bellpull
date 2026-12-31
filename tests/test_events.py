@@ -5,6 +5,7 @@ from __future__ import annotations
 import urllib.error
 from dataclasses import replace
 from datetime import datetime, timezone
+from typing import Any
 
 import pytest
 
@@ -12,6 +13,7 @@ from bellpull import events
 from bellpull.comments import MARKER, issue_comment, pr_comment, read_state, to
 from bellpull.config import Config
 from bellpull.forms import read_forms
+from bellpull.github import GraphQLError
 from bellpull.repository import Repository
 from bellpull.review import fingerprint, review_files
 
@@ -307,8 +309,9 @@ ON_PR = {"action": "created", "comment": {"user": {"login": "someone", "type": "
 
 
 @pytest.mark.parametrize("name, payload, does", [
-    ("schedule", {}, ["sweep"]),
-    ("workflow_dispatch", {}, ["sweep"]),
+    ("schedule", {}, ["sweep", "call_out_conflicts"]),
+    ("workflow_dispatch", {}, ["sweep", "call_out_conflicts"]),
+    ("push", {}, ["call_out_conflicts"]),
     ("pull_request_target", pr_event(labels=("Stale",)), ["handle_pr", "update_stale"]),
     ("pull_request_target", pr_event(), ["handle_pr"]),
     ("issues", {"issue": {"number": 7}}, ["handle_issue"]),
@@ -316,11 +319,36 @@ ON_PR = {"action": "created", "comment": {"user": {"login": "someone", "type": "
     ("issue_comment", ON_PR, []),
     ("issue_comment", {"issue": {"number": 12}}, ["handle_comment"]),
     ("workflow_run", {"workflow_run": {"id": 1}}, ["handle_run"]),
-    ("push", {}, []),
+    ("pull_request", pr_event(), []),
 ])
 def test_what_each_event_starts(monkeypatch, name, payload, does):
     done: list[str] = []
-    for function in ("sweep", "update_stale", "handle_pr", "handle_issue", "handle_comment", "handle_run"):
+    for function in ("sweep", "update_stale", "handle_pr", "handle_issue", "handle_comment", "handle_run",
+                     "call_out_conflicts", "update_branches"):
         monkeypatch.setattr(events, function, lambda *_, function=function, **__: done.append(function) or [])
-    events.handle(context(FakeGitHub()), name, payload, datetime.now(timezone.utc))
+    now = datetime.now(timezone.utc)
+    events.handle(context(FakeGitHub()), name, payload, now)
     assert done == does
+    done.clear()
+    events.handle(context(FakeGitHub()), name, payload, now, job="update")
+    assert done == (["update_branches"] if name in ("schedule", "workflow_dispatch", "push") else [])
+
+
+@pytest.mark.parametrize("error, denied", [
+    (urllib.error.HTTPError("x", 403, "Forbidden", {}, None), True),  # type: ignore[arg-type]
+    (GraphQLError([{"type": "FORBIDDEN", "message": "Resource not accessible\n::error::by integration"}]), True),
+    (GraphQLError([{"type": "RATE_LIMITED", "message": "slow down"}]), False),
+    (urllib.error.URLError("no route\n::error::x"), False),
+], ids=["comments", "reading", "too much", "network"])
+@pytest.mark.parametrize("name", ["push", "schedule"])
+def test_a_workflow_that_cant_look_for_conflicts_still_does_the_rest(monkeypatch, capsys, name, error, denied):
+    def fail(*_: Any) -> list[str]:
+        raise error
+
+    monkeypatch.setattr(events, "call_out_conflicts", fail)
+    monkeypatch.setattr(events, "sweep", lambda *_: ["swept"])
+    report = events.handle(context(FakeGitHub()), name, {}, datetime.now(timezone.utc))
+    assert report == ["swept"] * (name == "schedule") + ["couldn't look for conflicts"]
+    [warning] = capsys.readouterr().out.splitlines()
+    assert warning.startswith("::warning title=Bellpull::Couldn't look for conflicts: ")
+    assert warning.endswith("needs `pull-requests: write`") is denied

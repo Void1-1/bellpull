@@ -1,6 +1,8 @@
 # Copy to .github/workflows/bellpull.yml. Settings go in .github/bellpull.yml (see config.yml).
 #
-# pull_request_target runs this file from the default branch, with a token that can write to issues and prs even for prs from forks
+# pull_request_target runs this file from the default branch, with a token that can write to issues and prs even for prs from forks.
+# In a public repository, GitHub may block it until a policy allows it: Settings > Actions > Policies. A policy blocks
+# every event that it doesn't list, so list all of those under `on` here
 name: bellpull
 
 on:
@@ -10,6 +12,9 @@ on:
     types: [created]
   pull_request_target:
     types: [opened, edited, reopened, synchronize, ready_for_review]
+  # Tells authors about conflicts as soon as a branch their PRs are for moves, rather than once a day. List each such branch
+  push:
+    branches: [main]
   schedule:
     - cron: "23 6 * * *"
   workflow_dispatch:
@@ -24,7 +29,7 @@ permissions:
 # Each comment has its own group: only one run can wait in a group, so a burst of comments
 # would otherwise cancel a waiting check of the issue or PR. So does each attempt of a CI run
 concurrency:
-  group: bellpull-${{ github.event.comment.id && format('comment-{0}', github.event.comment.id) || github.event.workflow_run.id && format('run-{0}-{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt) || github.event.issue.number || github.event.pull_request.number || 'stale' }}
+  group: bellpull-${{ github.event.comment.id && format('comment-{0}', github.event.comment.id) || github.event.workflow_run.id && format('run-{0}-{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt) || github.event.issue.number || github.event.pull_request.number || github.event_name == 'push' && 'push' || 'stale' }}
   cancel-in-progress: false
 
 jobs:
@@ -33,7 +38,7 @@ jobs:
     # A comment on a PR only matters when it can take the 'stale' label off
     if: >-
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
-      github.event_name == 'pull_request_target' ||
+      github.event_name == 'push' || github.event_name == 'pull_request_target' ||
       (github.event_name == 'issues' && github.event.issue.author_association != 'OWNER') ||
       (github.event_name == 'issue_comment' && !github.event.issue.pull_request &&
        github.event.issue.state == 'open' && !github.event.issue.assignees[0] &&
@@ -65,6 +70,24 @@ jobs:
       pull-requests: write
     steps:
       - uses: Void1-1/bellpull@v1
+
+  # Keeps the PRs up to date that a maintainer wrote `/bellpull automate-updates` on. To use it, uncomment it.
+  # Its own job, because it can write to your code. No comment or PR starts it directly
+  # update:
+  #   if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+  #   runs-on: ubuntu-latest
+  #   timeout-minutes: 15
+  #   permissions:
+  #     # Only to start CI after an update, which GitHub holds otherwise. Not needed with an app's token
+  #     actions: write
+  #     # To update the branches. With an app's token, `contents: read` is enough here and the app needs these two
+  #     contents: write
+  #     pull-requests: write
+  #   steps:
+  #     # For an app's token, see https://github.com/Void1-1/bellpull/blob/main/docs/updates.md#with-a-github-app
+  #     - uses: Void1-1/bellpull@v1
+  #       with:
+  #         job: update
 
   # Its own job, because it can sleep for hours before a restart
   restart:

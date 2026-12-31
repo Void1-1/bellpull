@@ -3,10 +3,27 @@
 from __future__ import annotations
 
 import json
+import urllib.error
 import urllib.request
 from typing import Any
 
 ACTIONS_BOT = "github-actions[bot]"
+
+
+class GraphQLError(RuntimeError):
+    """`forbidden` if the token isn't allowed to read what was asked for"""
+
+    def __init__(self, errors: list[dict[str, Any]]) -> None:
+        super().__init__(f"GraphQL: {errors}")
+        self.forbidden = any(error.get("type") == "FORBIDDEN" for error in errors)
+
+
+def message(error: urllib.error.HTTPError) -> str:
+    """What GitHub said about a request it didn't do"""
+    try:
+        return " ".join(str(json.loads(error.read())["message"]).split())
+    except (ValueError, KeyError, TypeError):
+        return ""
 
 
 class GitHub:
@@ -27,7 +44,7 @@ class GitHub:
         answer = self._send("POST", self.graphql_url, {"query": query, "variables": variables})
         errors = [e for e in answer.get("errors") or [] if e.get("type") != "NOT_FOUND"]
         if errors:
-            raise RuntimeError(f"GraphQL: {errors}")
+            raise GraphQLError(errors)
         return answer["data"]
 
     def _send(self, method: str, url: str, body: Any) -> Any:

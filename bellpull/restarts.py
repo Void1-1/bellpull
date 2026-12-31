@@ -10,8 +10,9 @@ CI run ends with jobs like that, they're restarted:
 
 A PR's run is only restarted if someone with write access started it. For a PR from outside, that's the
 maintainer who approved the run: a restart repeats the commit they approved, and a new push needs a new
-approval. A run is left alone once the PR is closed or has a newer one. Restarting a run by hand restarts the
-waits, but `/bellpull restart` doesn't, as that's one of the bot's own.
+approval. An update of a PR that's kept up to date counts as well, as a maintainer asked for those, and its
+CI only runs if that of the commit before did. A run is left alone once the PR is closed or has a newer one.
+Restarting a run by hand restarts the waits, but `/bellpull restart` doesn't, as that's one of the bot's own.
 
 A job that really failed is never restarted, as that could hide a test that only fails sometimes. GitHub
 restarts either one job or all that didn't pass, and nothing else while the run goes on. So when something else
@@ -28,7 +29,7 @@ from typing import Any, Callable
 
 from .comments import gave_up_comment
 from .config import OFF
-from .context import Context, person
+from .context import Context, label_names, person
 from .review import code
 
 
@@ -75,8 +76,11 @@ class Attempts:
         """How many of the bot's restarts of the run timed out again, and who started it before those"""
         count, attempt = 0, self.run
         while attempt["triggering_actor"]["login"] == self.ctx.gh.bot and attempt["run_attempt"] > 1:
+            before = self.ctx.gh.request("GET", f"actions/runs/{self.run['id']}/attempts/{attempt['run_attempt'] - 1}")
+            if before["conclusion"] == "action_required":
+                break
             count += self.timed_out(attempt["run_attempt"])
-            attempt = self.ctx.gh.request("GET", f"actions/runs/{self.run['id']}/attempts/{attempt['run_attempt'] - 1}")
+            attempt = before
         return count, attempt["triggering_actor"]
 
 
@@ -91,6 +95,14 @@ def pr_of_run(ctx: Context, run: dict[str, Any]) -> dict[str, Any] | None:
                                  f"&head_sha={run['head_sha']}&per_page=100")["workflow_runs"]
     newer = any(r["run_number"] > run["run_number"] and r["conclusion"] != "action_required" for r in same)
     return None if newer else found
+
+
+def _is_update(ctx: Context, run: dict[str, Any], starter: dict[str, Any]) -> bool:
+    """If a bot started the run by updating a PR that's kept up to date"""
+    if starter.get("type") != "Bot":
+        return False
+    pr = pr_of_run(ctx, run)
+    return pr is not None and ctx.has(label_names(pr["labels"]), "auto_update")
 
 
 def handle_run(ctx: Context, event: dict[str, Any], sleep: Callable[[float], None] = time.sleep) -> list[str]:
@@ -112,7 +124,7 @@ def handle_run(ctx: Context, event: dict[str, Any], sleep: Callable[[float], Non
         return [f"{name}: no {kind} timed out waiting for a runner"]
     on_pr = run["event"] == "pull_request"
     count, starter = attempts.timeouts()
-    if on_pr and not ctx.can_write(starter, None):
+    if on_pr and not ctx.can_write(starter, None) and not _is_update(ctx, run, starter):
         return [f"{name}: not restarted, as {starter['login']}, who started it, can't write to the repository"]
 
     waits = settings.pull_request if on_pr else settings.default_branch

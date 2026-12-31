@@ -83,6 +83,7 @@ class Commands:
     hold: str = MAINTAINERS
     clear: str = MAINTAINERS
     restart: str = MAINTAINERS
+    updates: str = MAINTAINERS
 
 
 MAINTAINERS_ONLY = {"clear", "restart"}
@@ -96,6 +97,7 @@ class Labels:
     cleared: str = "maintainer cleared"
     stale: str = "stale"
     on_hold: str = "on hold"
+    auto_update: str = "auto update"
 
 
 @dataclass(frozen=True)
@@ -115,6 +117,8 @@ class Config:
     path_rules: tuple[PathRule, ...] = PATH_RULES
     line_rules: tuple[LineRule, ...] = tuple(rule for rule in LINE_RULES if rule.level != OFF)
     linked_issues: Linked | None = Linked()
+    # If authors are told that their PR has conflicts
+    conflicts: bool = True
     stale: Stale | None = Stale()
     restarts: Restarts | None = Restarts()
     commands: Commands | None = Commands()
@@ -304,7 +308,7 @@ def _own_rules(data: dict[str, Any]) -> tuple[list[PathRule], list[LineRule]]:
 
 TOP_LEVEL = ("version", "name", "maintainers", "close", "trusted_bots", "template", "issue_forms", "signing",
              "new_account_days", "size", "fixtures", "docs", "rules", "path_rules", "line_rules",
-             "linked_issues", "stale", "restarts", "commands", "labels")
+             "linked_issues", "conflicts", "stale", "restarts", "commands", "labels")
 
 
 def parse(text: str) -> Config:
@@ -333,7 +337,7 @@ def parse(text: str) -> Config:
         for name in settings["maintainers"]:
             if not re.fullmatch(r"[A-Za-z0-9-]+(/[A-Za-z0-9_.-]+)?", name):
                 raise _fail("maintainers", name, "a login or an org/team")
-    for name in ("close", "issue_forms"):
+    for name in ("close", "issue_forms", "conflicts"):
         if name in data:
             settings[name] = _bool(data[name], name)
     if "trusted_bots" in data:

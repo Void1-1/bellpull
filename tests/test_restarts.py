@@ -38,9 +38,12 @@ class RunGitHub(FakeGitHub):
     def __init__(self, *starters: str, jobs: tuple[dict, ...] = (NO_RUNNER, job("ubuntu-latest · py3.11")),
                  earlier: dict[int, tuple[dict, ...]] | None = None,
                  newer: tuple[dict, ...] = (), latest: dict | None = None, open_prs: tuple[str, ...] = ("abc",),
-                 merged: tuple[dict, ...] = ({"number": 7, "user": {"login": "someone"}},), **run) -> None:
+                 merged: tuple[dict, ...] = ({"number": 7, "user": {"login": "someone"}},),
+                 labels: tuple[str, ...] = (), held: bool = False, **run) -> None:
+        """`held` is if the first attempt had to be approved"""
         super().__init__(writers=("writer",))
         self.starters, self.open_prs, self.merged = starters, open_prs, merged
+        self.labels, self.held = [{"name": name} for name in labels], held
         self.jobs = {**dict.fromkeys(range(1, len(starters) + 1), jobs), **(earlier or {})}
         self.run = {"id": 1, "name": "tests", "html_url": "https://x/1", "run_number": 50, "workflow_id": 3,
                     "event": "pull_request", "conclusion": "failure", "status": "completed",
@@ -60,7 +63,8 @@ class RunGitHub(FakeGitHub):
             number = int(path.split("/")[4])
             if path.endswith("/jobs?per_page=100"):
                 return {"jobs": list(self.jobs[number])}
-            return {**self.run, "run_attempt": number, "triggering_actor": self.actor(self.starters[number - 1])}
+            return {**self.run, "run_attempt": number, "triggering_actor": self.actor(self.starters[number - 1]),
+                    **({"conclusion": "action_required"} if self.held and number == 1 else {})}
         if path == "actions/runs/1":
             return self.latest
         if path.startswith("check-runs/"):
@@ -70,7 +74,7 @@ class RunGitHub(FakeGitHub):
             notes = {job["note"] for jobs in self.jobs.values() for job in jobs if job["id"] == number}
             return [{"message": "Due to capacity constraints, ..."}, *({"message": note} for note in notes)]
         if path == "pulls?state=open&head=someone%3Afix":
-            return [{"number": 7, "head": {"sha": sha}, "user": self.actor("someone")} for sha in self.open_prs]
+            return [{"number": 7, "head": {"sha": sha}, "user": self.actor("someone"), "labels": self.labels} for sha in self.open_prs]
         if path == "actions/workflows/3/runs?event=pull_request&head_sha=abc&per_page=100":
             return {"workflow_runs": self.runs}
         if path == "commits/abc/pulls":
@@ -132,6 +136,22 @@ def test_giving_up_on_main_comments_on_the_pr_the_commit_came_from():
         "a workflow's own"])
 def test_a_pr_run_has_to_be_started_or_approved_by_a_maintainer(starters, restarted):
     assert finish(RunGitHub(*starters))[1] == (ALL if restarted else [])
+
+
+UPDATED: dict[str, Any] = {"labels": ("Auto Update",)}
+
+
+def test_the_ci_of_an_update_is_restarted_too():
+    assert finish(RunGitHub("my-app[bot]", **UPDATED)) == ([0], ALL, [])
+    assert finish(RunGitHub("my-app[bot]")) == ([], [], [])
+    assert finish(RunGitHub("someone", **UPDATED)) == ([], [], [])
+
+
+def test_approving_the_ci_of_an_update_isnt_a_restart_of_it():
+    for restarts, waited in enumerate(PR_WAITS):
+        assert finish(RunGitHub(BOT, BOT, *[BOT] * restarts, held=True, **UPDATED)) == ([waited], ALL, [])
+    assert len(finish(RunGitHub(BOT, BOT, *[BOT] * len(PR_WAITS), held=True, **UPDATED))[2]) == 1
+    assert finish(RunGitHub(BOT, "writer", BOT, held=True)) == ([PR_WAITS[1]], ALL, [])
 
 
 def test_restarting_by_hand_starts_the_waits_over():

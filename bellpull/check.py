@@ -9,14 +9,13 @@ from typing import Any
 
 import yaml
 
-from . import config
+from . import config, workflows as setup
 from .config import Config, ConfigError
 from .forms import PR_HEADING, headings, norm
 from .repository import find_template
 from .review import review_files
 from .rules import CLOSE, EXECUTABLE
 
-USES = re.compile(r"/bellpull@")
 DEFAULT_TIMEOUT = 360
 COMMAND = "'/bellpull'"
 
@@ -46,9 +45,9 @@ def _runs_on(text: str, runners: tuple[str, ...]) -> bool:
 
 def check_workflow(root: Path, cfg: Config) -> tuple[list[str], list[str]]:
     (workflows, problems), notes = _workflows(root), []
-    own = {name: data for name, (_, data) in workflows.items()
-           if any(USES.search(str(step.get("uses", ""))) for job in (data.get("jobs") or {}).values()
-                  for step in job.get("steps") or [])}
+    action = root / "action.yml"
+    itself = action.is_file() and setup.is_bellpull(action.read_text(encoding="utf-8"))
+    own = {name: data for name, (_, data) in workflows.items() if setup.bot_steps(data, itself=itself)}
     if not own and not problems:
         return ["No workflow in .github/workflows uses the bellpull action"], []
     for name, data in own.items():
@@ -78,8 +77,16 @@ def check_workflow(root: Path, cfg: Config) -> tuple[list[str], list[str]]:
         if cfg.stale and "issue_comment" in triggers and f"'{cfg.labels.stale}'".casefold() not in workflows[name][0].casefold():
             problems.append(f"{name}: its `if` doesn't name the label {cfg.labels.stale!r}, so answering a pull request "
                             "won't remove that until the next day.")
-        if cfg.commands and COMMAND not in workflows[name][0]:
+        if cfg.commands and not any(COMMAND in workflows[other][0] for other in own):
             problems.append(f"{name}: no `if` lets comments with {COMMAND} through, so commands won't be answered.")
+        for job, content, step in setup.updating(data, itself=itself):
+            if lacking := setup.lacking(data, content, step):
+                problems.append(f"{name}: {job!r} needs {' and '.join(f'`{what}`' for what in lacking)} to update pull "
+                                "requests.")
+            elif not setup.starts_ci(data, content, step):
+                notes.append(f"{name}: {job!r} has no `actions: write`, so a maintainer has to start CI after each update.")
+            if "push" not in triggers:
+                notes.append(f"{name}: there's no push trigger, so pull requests are only updated once a day.")
     return problems, notes
 
 
