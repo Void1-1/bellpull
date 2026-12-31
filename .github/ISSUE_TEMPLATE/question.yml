@@ -1,0 +1,10 @@
+name: Question
+description: Ask how to set something up, or anything that isn't a bug or a feature
+labels: ["question"]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+    validations:
+      required: true
