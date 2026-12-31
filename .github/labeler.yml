@@ -1,0 +1,19 @@
+# Labels pull requests by the files they change, for workflows/labels.yml
+
+# One pattern in braces, as a list needs a single pattern to match every file
+documentation:
+  - changed-files:
+      - any-glob-to-all-files: "{*.md,examples/**}"
+
+dependencies:
+  - changed-files:
+      - any-glob-to-any-file: ["requirements*.txt"]
+
+github_actions:
+  - changed-files:
+      - any-glob-to-any-file:
+          - .github/workflows/**
+          - .github/bellpull.yml
+          - .github/labeler.yml
+          - action.yml
+          - check/action.yml

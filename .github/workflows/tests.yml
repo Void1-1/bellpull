@@ -27,6 +27,8 @@ jobs:
       - run: python -m pytest
       - run: ruff check
       - run: pyright
+      # This repository's own settings, template, and workflow
+      - run: python -m bellpull check
 
   action:
     runs-on: ubuntu-latest
@@ -38,5 +40,9 @@ jobs:
           persist-credentials: false
       - run: echo 'raise SystemExit("imported from the workspace")' | tee yaml.py pip.py bellpull.py
       - uses: ./action
+        with:
+          dry-run: "true"
+      # How bellpull.yml runs it, which can't be tried from a pull request
+      - uses: $/
         with:
           dry-run: "true"

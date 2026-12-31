@@ -1,0 +1,15 @@
+# Settings for Bellpull on its own repository, run by workflows/bellpull.yml.
+# Only what differs from the defaults, which are all in templates/config.yml
+
+version: 1
+
+# The headings of PULL_REQUEST_TEMPLATE.md
+template:
+  sections:
+    - What this changes
+    - How it was tested
+
+path_rules:
+  - key: action
+    match: ["action.yml", "check/action.yml", "templates/workflow.yml"]
+    reason: changes what other repositories run

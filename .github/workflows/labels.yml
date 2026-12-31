@@ -1,0 +1,140 @@
+# Labels pull requests by the files they change (.github/labeler.yml), and copies labels between a PR and the issues
+# it closes. Labels are only ever added, and one that someone took off isn't copied back.
+#
+# pull_request_target runs this file from main, with a token that can write to issues and PRs even for PRs from forks.
+# Nothing here checks out or runs a PR's code, and the script reads the event itself instead of through an expression
+name: labels
+
+on:
+  issues:
+    types: [labeled]
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize, labeled]
+
+permissions: {}
+
+concurrency:
+  group: labels-${{ github.event.action == 'labeled' && 'labeled-' || '' }}${{ github.event.issue.number || github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  files:
+    if: github.event_name == 'pull_request_target' && github.event.action != 'labeled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7
+
+  copy:
+    needs: files
+    if: ${{ !cancelled() && !github.event.issue.pull_request }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+
+            // About one side only, so never copied
+            const unshared = new Set([
+              // Bellpull's own. If .github/bellpull.yml renames one, change it here too
+              "needs template", "needs signing", "security review", "maintainer cleared", "stale", "on hold",
+              "auto update",
+              // What to do with an issue or PR, rather than what it's about
+              "question", "help wanted", "good first issue", "duplicate", "invalid", "wontfix",
+            ]);
+
+            // Each is read once, before anything is added, so what this run adds doesn't affect what it decides next
+            const cache = new Map();
+            async function load(number) {
+              if (cache.has(number)) return cache.get(number);
+              const answer = await github.graphql(`
+                query($owner: String!, $repo: String!, $number: Int!) {
+                  repository(owner: $owner, name: $repo) {
+                    issueOrPullRequest(number: $number) {
+                      ... on Issue {
+                        labels(first: 100) { nodes { name } }
+                        timelineItems(last: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) { nodes { ...change } }
+                        links: closedByPullRequestsReferences(first: 50, includeClosedPrs: true) {
+                          nodes { number state repository { nameWithOwner } }
+                        }
+                      }
+                      ... on PullRequest {
+                        labels(first: 100) { nodes { name } }
+                        timelineItems(last: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) { nodes { ...change } }
+                        links: closingIssuesReferences(first: 50) {
+                          nodes { number repository { nameWithOwner } }
+                        }
+                      }
+                    }
+                  }
+                }
+                fragment change on Node {
+                  __typename
+                  ... on LabeledEvent { createdAt label { name } }
+                  ... on UnlabeledEvent { createdAt label { name } }
+                }`, { owner, repo, number });
+              const found = answer.repository.issueOrPullRequest;
+              // When each label was last added and taken off. ISO times, so they compare as strings
+              const added = {}, removed = {};
+              for (const event of found.timelineItems.nodes) {
+                (event.__typename === "LabeledEvent" ? added : removed)[event.label.name] = event.createdAt;
+              }
+              const item = {
+                number, added, removed,
+                labels: new Set(found.labels.nodes.map(label => label.name).filter(name => !unshared.has(name))),
+                // A PR that was closed without merging doesn't close anything
+                links: found.links.nodes
+                  .filter(link => link.repository.nameWithOwner === `${owner}/${repo}` && link.state !== "CLOSED")
+                  .map(link => link.number),
+              };
+              cache.set(number, item);
+              return item;
+            }
+
+            // A label someone took off `to` stays off, unless it was added to `from` after that
+            const wants = (to, from, label) =>
+              !to.labels.has(label) && (from.added[label] ?? "") >= (to.removed[label] ?? "");
+
+            // If a PR has a label because of another issue it closes, which says nothing about this one
+            const borrowed = (pr, issue, siblings, label) => siblings.some(other =>
+              other.number !== issue.number && other.labels.has(label) &&
+              (other.added[label] ?? "") < (pr.added[label] ?? ""));
+
+            const plan = new Map();
+            const give = (to, label) => plan.set(to.number, (plan.get(to.number) ?? new Set()).add(label));
+
+            const { pull_request, issue: labeled } = context.payload;
+            for (const number of pull_request ? (await load(pull_request.number)).links : [labeled.number]) {
+              const issue = await load(number);
+              const prs = [];
+              for (const link of issue.links) prs.push(await load(link));
+              if (!prs.length) continue;
+
+              // With several PRs, only a label on all of them surely fits the issue
+              for (const label of prs[0].labels) {
+                if (!prs.every(pr => pr.labels.has(label))) continue;
+                for (const pr of prs) {
+                  const siblings = [];
+                  for (const link of pr.links) siblings.push(await load(link));
+                  if (wants(issue, pr, label) && !borrowed(pr, issue, siblings, label)) give(issue, label);
+                }
+              }
+              // ... and there's no telling which of them an issue's label is about
+              if (prs.length === 1) {
+                for (const label of issue.labels) if (wants(prs[0], issue, label)) give(prs[0], label);
+              }
+            }
+
+            for (const [issue_number, labels] of plan) {
+              await github.rest.issues.addLabels({ owner, repo, issue_number, labels: [...labels] });
+              core.info(`#${issue_number}: + ${[...labels].join(", ")}`);
+            }
+            if (!plan.size) core.info("Nothing to copy");
