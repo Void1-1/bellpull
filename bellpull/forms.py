@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, Mapping, Sequence
+from typing import Any, Collection, Mapping, Sequence
 
 import yaml
 
@@ -15,8 +15,23 @@ from .config import Section
 COMMAND = re.compile(r"^ {0,3}/bellpull(?:[ \t]+(.*))?$", re.IGNORECASE | re.MULTILINE)
 
 
+_PARAGRAPH_END = re.compile(r"\n\s*(?:\n|#{1,6}\s)|\Z")
+
+
 def strip_comments(text: str) -> str:
-    return re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    """`text` without what GitHub hides as a comment"""
+    kept, at, start, end, paragraph = [], 0, 0, 0, -1
+    while (start := text.find("<!--", start)) >= 0:
+        if end < start + 4 and (end := text.find("-->", start + 4)) < 0:
+            break
+        if paragraph < start and (match := _PARAGRAPH_END.search(text, start)):
+            paragraph = match.start()
+        if end > paragraph and text[text.rfind("\n", 0, start) + 1:start].strip(" \t>*+-"):
+            start += 4
+            continue
+        kept.append(text[at:start])
+        at = start = end + 3
+    return "".join(kept) + text[at:]
 
 
 def norm(heading: str) -> str:
@@ -28,22 +43,37 @@ PR_HEADING = r"^#{1,4}\s+(.+?)\s*#*\s*$"
 FORM_HEADING = r"^###\s+(.+?)\s*$"
 
 
-def headings(text: str, pattern: str) -> dict[str, str]:
-    """Normalized heading -> the text under it, for headings matching `pattern`"""
-    sections: dict[str, str] = {}
-    current: str | None = None
-    lines: list[str] = []
-    for line in strip_comments(text).split("\n"):
-        match = re.match(pattern, line)
-        if match:
-            if current is not None:
-                sections.setdefault(current, "\n".join(lines))
-            current, lines = norm(match.group(1)), []
-        elif current is not None:
+_HEADING = re.compile(r" {0,3}(#{1,6})(?:\s|$)")
+_FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})")
+
+
+def headings(text: str, pattern: str) -> set[str]:
+    """The normalized headings that match `pattern`"""
+    return {norm(match.group(1)) for line in strip_comments(text).split("\n") if (match := re.match(pattern, line))}
+
+
+def _under(text: str, pattern: str, names: Collection[str], *, nested: bool) -> dict[str, str]:
+    """Each of the normalized `names` that's a heading -> the text under it, without subheadings"""
+    found: dict[str, list[str]] = {}
+    lines: list[str] | None = None
+    level, fence = 0, ""
+    for line in text.split("\n"):
+        match, heading = re.match(pattern, line), _HEADING.match(line)
+        if match and heading and (name := norm(match.group(1))) in names:
+            lines, level, fence = [], len(heading.group(1)), ""
+            found.setdefault(name, lines)
+            continue
+        if mark := _FENCE.match(line):
+            if not fence:
+                fence = mark.group(1)
+            elif line.strip().startswith(fence) and not line.strip().strip(fence[0]):
+                fence = ""
+        if heading and not fence:
+            if nested and len(heading.group(1)) <= level:
+                lines = None
+        elif lines is not None:
             lines.append(line)
-    if current is not None:
-        sections.setdefault(current, "\n".join(lines))
-    return sections
+    return {name: "\n".join(lines) for name, lines in found.items()}
 
 
 _UNCHECKED = re.compile(r"^\s*[-*]\s+\[ \]")
@@ -67,7 +97,7 @@ def template_problems(body: str, paths: list[str], sections: Sequence[Section],
     if not sections:
         unfilled = any(_words(body) == _words(template) for template in templates)
         return ["Nothing in the template has been filled in yet."] if unfilled else []
-    written = headings(body, PR_HEADING)
+    written = _under(strip_comments(body), PR_HEADING, {norm(section.heading) for section in sections}, nested=True)
     problems = []
     for section in sections:
         name, text = section.heading, written.get(norm(section.heading))
@@ -148,20 +178,25 @@ def _answered(text: str) -> bool:
     return bool(lines)
 
 
+def _answers(body: str, form: Form) -> dict[str, str]:
+    """Normalized label -> what's written under it"""
+    under = _under(body, FORM_HEADING, {norm(field.label) for field in form.fields}, nested=False)
+    return {label: strip_comments(text) for label, text in under.items()}
+
+
 def match_form(body: str, forms: Sequence[Form]) -> Form | None:
     """The form an issue was written from, (guessed)"""
-    present = set(headings(body, FORM_HEADING))
     best, score = None, 0.0
     for form in forms:
         labels = {norm(f.label) for f in form.fields}
-        share = len(labels & present) / len(labels) if labels else 0.0
+        share = len(_answers(body, form)) / len(labels) if labels else 0.0
         if share > score:
             best, score = form, share
     return best if score >= 0.5 else None
 
 
 def issue_problems(body: str, form: Form) -> list[str]:
-    sections = headings(body, FORM_HEADING)
+    sections = _answers(body, form)
     problems = []
     for field in form.fields:
         text = sections.get(norm(field.label))
