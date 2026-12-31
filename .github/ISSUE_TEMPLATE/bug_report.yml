@@ -1,0 +1,59 @@
+name: Bug report
+description: Bellpull did something wrong, missed something, or didn't run
+type: Bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If someone without write access could misuse this, [report it privately](https://github.com/Void1-1/bellpull/security/advisories/new) instead.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you expected, and what you got instead. Link the issue or pull request if it's public.
+      placeholder: |
+        I expected a pull request with an empty description to get "needs template".
+        It got no label and no comment.
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What's after `Void1-1/bellpull@` in your workflow.
+      placeholder: v1.0.1
+    validations:
+      required: true
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: What Bellpull printed in the workflow run, or the output of `python -m bellpull try`. If it never ran, say so.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: settings
+    attributes:
+      label: Settings
+      description: Your `.github/bellpull.yml`, if you have one.
+      render: yaml
+
+  - type: textarea
+    id: workflow
+    attributes:
+      label: Workflow
+      description: Your `.github/workflows/bellpull.yml`, if you changed it from the template.
+      render: yaml
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed any tokens and private information from what I pasted
+          required: true
